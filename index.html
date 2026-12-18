@@ -86,6 +86,32 @@
       return c;
     });
 
+    // Sprite ngôi sao 4 cánh vẽ 1 lần để giữ 60 FPS
+    const starSprite = (() => {
+      const c = document.createElement("canvas");
+      c.width = c.height = 96;
+      const g = c.getContext("2d");
+      const grad = g.createRadialGradient(48, 48, 2, 48, 48, 46);
+      grad.addColorStop(0, "rgba(254, 243, 199, 0.95)");
+      grad.addColorStop(0.35, "rgba(251, 191, 36, 0.35)");
+      grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 96, 96);
+
+      g.translate(48, 48);
+      g.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const r = i % 2 === 0 ? 28 : 8;
+        const a = (i * Math.PI) / 4 - Math.PI / 2;
+        if (i === 0) g.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+        else g.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      g.closePath();
+      g.fillStyle = "#fef3c7";
+      g.fill();
+      return c;
+    })();
+
     const TREE_COUNT = 260;
     const treeParticles = Array.from({ length: TREE_COUNT }, (_, i) => {
       const p = i / TREE_COUNT;
@@ -178,9 +204,9 @@
       ctx.globalCompositeOperation = "source-over";
 
       if (starProgress > 0.01) {
-        const r = (12 + Math.sin(time * 0.05) * 1.5) * starProgress;
+        const size = (64 + Math.sin(time * 0.05) * 6) * starProgress;
         ctx.globalAlpha = starProgress;
-        ctx.drawImage(sprites[2], cx - r * 2.2, topY - r * 2.2, r * 4.4, r * 4.4);
+        ctx.drawImage(starSprite, cx - size * 0.5, topY - size * 0.5, size, size);
       }
       ctx.globalAlpha = 1;
 
