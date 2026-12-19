@@ -55,7 +55,7 @@
     <div class="title" id="messageTitle">Merry Christmas</div>
     <div class="sub" id="messageSub">Giáng Sinh vui nhé, chạm vào hộp quà thử đi.</div>
   </div>
-  <audio id="bgm" src="bgm.mp3" preload="auto" loop></audio>
+  <audio id="bgm" src="bgm.mp3" preload="auto" loop playsinline></audio>
   <script>
     const canvas = document.getElementById("canvas");
     const ctx = canvas.getContext("2d", { alpha: false });
@@ -180,19 +180,44 @@
       return { bw, bh, cx: width * 0.5, cy: height * 0.42 };
     }
 
+    // Phát nhạc: chỉ dựa vào bgm.paused (không dùng cờ), nên nếu trình duyệt
+    // chặn lần đầu thì các lần chạm sau vẫn thử lại được.
     function startMusicOnce() {
-      if (musicStarted) return;
       const bgm = document.getElementById("bgm");
-      if (!bgm) return;
+      if (!bgm || !bgm.paused) return;
       musicStarted = true;
       try {
         const p = bgm.play();
         if (p && typeof p.catch === "function") {
-          p.catch(() => { musicStarted = false; });
+          p.catch((err) => {
+            musicStarted = false;
+            console.warn("Chưa phát được nhạc, sẽ thử lại ở lần chạm sau:", err);
+          });
         }
       } catch (err) {
         musicStarted = false;
       }
+    }
+
+    // Trên điện thoại (cảm ứng), pointerdown KHÔNG được tính là "cử chỉ người dùng"
+    // để mở khoá âm thanh; chỉ pointerup / touchend / click mới được tính.
+    ["pointerup", "touchend", "click", "keydown"].forEach((evt) => {
+      window.addEventListener(evt, startMusicOnce, { passive: true });
+    });
+
+    // Tắt nhạc khi chuyển tab / khoá màn hình, quay lại thì phát tiếp
+    document.addEventListener("visibilitychange", () => {
+      const bgm = document.getElementById("bgm");
+      if (!bgm || !musicStarted) return;
+      if (document.hidden) bgm.pause();
+      else startMusicOnce();
+    });
+
+    const bgmEl = document.getElementById("bgm");
+    if (bgmEl) {
+      bgmEl.addEventListener("error", () => {
+        console.error("Không tải được bgm.mp3 - kiểm tra tên file (phân biệt hoa/thường) và vị trí file trên GitHub.");
+      });
     }
 
     function getTreeGeom() {
