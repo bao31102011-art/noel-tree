@@ -53,8 +53,9 @@
   <canvas id="canvas"></canvas>
   <div class="message-box show" id="messageBox">
     <div class="title" id="messageTitle">Merry Christmas</div>
-    <div class="sub" id="messageSub">Giáng Sinh vui nhé, chạm vào cây thử đi.</div>
+    <div class="sub" id="messageSub">Giáng Sinh vui nhé, chạm vào hộp quà thử đi.</div>
   </div>
+  <audio id="bgm" src="bgm.mp3" preload="auto" loop></audio>
   <script>
     const canvas = document.getElementById("canvas");
     const ctx = canvas.getContext("2d", { alpha: false });
@@ -66,6 +67,14 @@
     const BUILD_DURATION = 280;
     let starProgress = 0, rotAngle = 0;
     let exploded = false;
+    // 3 pha: "gift" (hộp quà) -> "tree" (dựng cây) -> "exploded" (hạt bung ra)
+    let stage = "gift";
+    let giftOpen = false, lidProgress = 0;
+    let musicStarted = false;
+    let treeStartAt = 0, explodedAt = 0, builtNotified = false;
+    let messageTimer = null;
+    // Chuyển mượt hạt từ trạng thái vỡ về lại dáng cây
+    let morph = 1, morphStart = 0;
     const pointer = { x: 0, y: 0, active: false };
     const starFx = { x: 0, y: 0, vx: 0, vy: 0, dvx: 0, dvy: 0 };
     const EXPLODE_DRAG = 0.96;
@@ -123,6 +132,10 @@
       return c;
     })();
 
+    // Ảnh hộp quà cho pha mở đầu, chỉ load một lần
+    const giftImg = new Image();
+    giftImg.src = "gift.png";
+
     const TREE_COUNT = 360;
     const treeParticles = Array.from({ length: TREE_COUNT }, (_, i) => {
       const p = i / TREE_COUNT;
@@ -161,21 +174,39 @@
       sprite: sprites[Math.random() < 0.5 ? 3 : 2]
     }));
 
+    function getGiftGeom() {
+      const bw = Math.min(width * 0.36, 180);
+      const bh = bw * 0.78;
+      return { bw, bh, cx: width * 0.5, cy: height * 0.42 };
+    }
+
+    function startMusicOnce() {
+      if (musicStarted) return;
+      const bgm = document.getElementById("bgm");
+      if (!bgm) return;
+      musicStarted = true;
+      try {
+        const p = bgm.play();
+        if (p && typeof p.catch === "function") {
+          p.catch(() => { musicStarted = false; });
+        }
+      } catch (err) {
+        musicStarted = false;
+      }
+    }
+
     function getTreeGeom() {
       const treeH = Math.min(height * 0.62, width * 1.15);
       return { treeH, treeW: treeH * 0.85, cx: width * 0.5, topY: height * 0.14 };
-    }
-
-    function isOnTree(x, y) {
-      const g = getTreeGeom();
-      if (y < g.topY - 60 || y > g.topY + g.treeH + 40) return false;
-      return Math.abs(x - g.cx) <= g.treeW * 0.55 + 20;
     }
 
     // Vỡ cây: tái sử dụng đúng mảng treeParticles, không tạo thêm hạt mới
     function explode(tapX, tapY) {
       if (exploded) return;
       exploded = true;
+      stage = "exploded";
+      explodedAt = performance.now();
+      morph = 1;
       const g = getTreeGeom();
       starProgress = 1;
 
@@ -219,11 +250,41 @@
       starFx.dvy = (Math.random() - 0.5) * 0.3;
 
       // Tạm ẩn lời chúc đầu, đổi sang lời chúc thứ hai rồi hiện lại mượt
+      if (messageTimer) clearTimeout(messageTimer);
       messageBox.classList.remove("show");
       messageTitle.textContent = "Just so you know";
       messageSub.textContent = "Năm nay chưa kịp làm gì lớn lao, chỉ mong cậu cười nhiều hơn hôm qua.";
       messageBox.classList.add("exploded");
-      setTimeout(() => { messageBox.classList.add("show"); }, 450);
+      messageTimer = setTimeout(() => { messageBox.classList.add("show"); }, 450);
+    }
+
+    // Quay lại cây thông đang xoay, giữ nguyên nhạc
+    function resetToTree() {
+      if (stage !== "exploded") return;
+      stage = "tree";
+      exploded = false;
+      starProgress = 1;
+      builtNotified = true;
+      treeStartAt = performance.now();
+
+      for (let i = 0; i < TREE_COUNT; i++) {
+        const p = treeParticles[i];
+        p.rx = p.sx;
+        p.ry = p.sy;
+        p.rsz = p.size * p.escale * 0.7;
+      }
+      starFx.rx = starFx.sx;
+      starFx.ry = starFx.sy;
+      starFx.rsz = starFx.sz;
+      morph = 0;
+      morphStart = time;
+
+      if (messageTimer) clearTimeout(messageTimer);
+      messageBox.classList.remove("show");
+      messageTitle.textContent = "Merry Christmas";
+      messageSub.textContent = "Chạm vào cây thông để mở lời nhắn.";
+      messageBox.classList.remove("exploded");
+      messageTimer = setTimeout(() => { messageBox.classList.add("show"); }, 450);
     }
 
     // Vệt bụi sáng theo con trỏ, giới hạn số hạt để không lag
@@ -266,22 +327,97 @@
       lastTrailX = e.clientX;
       lastTrailY = e.clientY;
       spawnTrail(e.clientX, e.clientY, 7);
-      const built = time >= BUILD_DURATION;
-      if (!exploded && (built || isOnTree(e.clientX, e.clientY))) {
+      if (stage === "gift") {
+        // Chạm trúng hay trượt nhẹ khỏi hộp quà đều mở hộp và phát nhạc
+        startMusicOnce();
+        if (!giftOpen) giftOpen = true;
+        return;
+      }
+      if (stage === "tree") {
+        // Chống chạm nhầm ngay 250ms đầu sau khi mở hộp
+        if (performance.now() - treeStartAt < 250) return;
         explode(e.clientX, e.clientY);
+        return;
+      }
+      if (stage === "exploded") {
+        // Chống chạm nhầm ngay sau khi vừa vỡ
+        if (performance.now() - explodedAt < 250) return;
+        resetToTree();
       }
     }, { passive: true });
     window.addEventListener("pointerup", () => { pointer.active = false; });
     window.addEventListener("pointercancel", () => { pointer.active = false; });
 
+    function drawGift() {
+      const g = getGiftGeom();
+      const { bw, cx, cy } = g;
+      const breath = Math.sin(time * 0.035);
+      const open = giftOpen ? lidProgress : 0;
+      const breathScale = 1 + breath * 0.02;
+      const scale = breathScale * (1 + open * 0.18);
+      const alpha = 1 - open * 0.85;
+
+      // Vài tia sáng bung ra từ tâm hộp khi mở nắp (tái sử dụng sprites[2])
+      if (open > 0.01) {
+        const RAY_COUNT = 7;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.globalCompositeOperation = "lighter";
+        for (let i = 0; i < RAY_COUNT; i++) {
+          const a = (i / RAY_COUNT) * Math.PI * 2 - Math.PI / 2;
+          const dist = bw * (0.22 + open * 1.15);
+          const sz = bw * (0.32 + open * 0.24);
+          ctx.globalAlpha = 0.75 * open * (1 - open * 0.45);
+          ctx.drawImage(
+            sprites[2],
+            Math.cos(a) * dist - sz * 0.5,
+            Math.sin(a) * dist - sz * 0.5,
+            sz,
+            sz
+          );
+        }
+        ctx.restore();
+        ctx.globalCompositeOperation = "source-over";
+        ctx.globalAlpha = 1;
+      }
+
+      if (giftImg.complete && giftImg.naturalWidth > 0) {
+        const drawW = Math.min(width * 0.52, 260) * scale;
+        const drawH = drawW * (giftImg.naturalHeight / giftImg.naturalWidth);
+        ctx.globalAlpha = Math.max(0, alpha);
+        ctx.drawImage(giftImg, cx - drawW * 0.5, cy - drawH * 0.5, drawW, drawH);
+        ctx.globalAlpha = 1;
+      }
+    }
+
     function animate() {
       time++;
       rotAngle += 0.01;
+
+      // Hộp quà mở nắp xong thì chuyển sang pha dựng cây
+      if (stage === "gift" && giftOpen) {
+        lidProgress = Math.min(1, lidProgress + 0.07);
+        if (lidProgress >= 1) {
+          stage = "tree";
+          time = 0;
+          rotAngle = 0;
+          starProgress = 0;
+          exploded = false;
+          giftOpen = false;
+          builtNotified = false;
+          treeStartAt = performance.now();
+        }
+      }
+
       const rawBuild = Math.min(1, time / BUILD_DURATION);
       const frontierY = 1 - (1 - Math.pow(1 - rawBuild, 3));
 
-      if (rawBuild >= 1 && !exploded) {
+      if (stage === "tree" && rawBuild >= 1 && !exploded) {
         starProgress = Math.min(1, starProgress + 0.04);
+        if (!builtNotified) {
+          builtNotified = true;
+          messageSub.textContent = "Chạm vào cây thông để mở lời nhắn.";
+        }
       }
 
       ctx.fillStyle = "#040812";
@@ -328,12 +464,19 @@
       ctx.globalCompositeOperation = "source-over";
       ctx.globalAlpha = 1;
 
+      if (stage === "gift") {
+        drawGift();
+        ctx.globalAlpha = 1;
+        requestAnimationFrame(animate);
+        return;
+      }
+
       const treeH = Math.min(height * 0.62, width * 1.15);
       const treeW = treeH * 0.85;
       const cx = width * 0.5;
       const topY = height * 0.14;
 
-      if (exploded) {
+      if (stage === "exploded") {
         // Hạt vỡ: tỏa ra, có lực cản, rồi trôi lơ lửng dập dềnh khắp màn hình
         ctx.globalCompositeOperation = "lighter";
         for (let i = 0; i < TREE_COUNT; i++) {
@@ -367,10 +510,13 @@
           }
           p.ex = x;
           p.ey = y;
+          p.sx = x + bobX;
+          p.sy = y + bobY;
+          p.sz = p.escale;
 
           const sz = p.size * p.escale * 0.7;
           ctx.globalAlpha = 0.7 + 0.3 * Math.sin(time * 0.05 + p.phase);
-          ctx.drawImage(p.sprite, x + bobX - sz * 0.5, y + bobY - sz * 0.5, sz, sz);
+          ctx.drawImage(p.sprite, p.sx - sz * 0.5, p.sy - sz * 0.5, sz, sz);
         }
         ctx.globalCompositeOperation = "source-over";
         ctx.globalAlpha = 1;
@@ -406,12 +552,24 @@
 
         const breath = Math.sin(time * 0.045);
         const sz = 70 + breath * 9;
+        starFx.sx = sx + sBobX;
+        starFx.sy = sy + sBobY;
+        starFx.sz = sz;
         ctx.globalCompositeOperation = "lighter";
         ctx.globalAlpha = 0.85 + 0.15 * (0.5 + 0.5 * breath);
-        ctx.drawImage(starSprite, sx + sBobX - sz * 0.5, sy + sBobY - sz * 0.5, sz, sz);
+        ctx.drawImage(starSprite, starFx.sx - sz * 0.5, starFx.sy - sz * 0.5, sz, sz);
         ctx.globalCompositeOperation = "source-over";
         ctx.globalAlpha = 1;
       } else {
+        // Tiến độ chuyển mượt từ trạng thái vỡ về dáng cây
+        let morphing = morph < 1;
+        let ease = 1;
+        if (morphing) {
+          const m = Math.min(1, (time - morphStart) / 45);
+          ease = 1 - Math.pow(1 - m, 3);
+          if (m >= 1) { morph = 1; morphing = false; ease = 1; }
+        }
+
         ctx.globalCompositeOperation = "lighter";
         for (let i = 0; i < TREE_COUNT; i++) {
           const p = treeParticles[i];
@@ -425,7 +583,7 @@
           let x = cx + Math.cos(angle) * p.radiusNorm * treeW * scale;
           let y = topY + p.yNorm * treeH + z * 24;
 
-          if (pointer.active) {
+          if (pointer.active && !morphing) {
             const dx = x - pointer.x, dy = y - pointer.y;
             const d2 = dx * dx + dy * dy;
             if (d2 < 6400 && d2 > 1) {
@@ -435,7 +593,12 @@
             }
           }
 
-          const sz = p.size * scale * 0.7;
+          let sz = p.size * scale * 0.7;
+          if (morphing) {
+            x = p.rx + (x - p.rx) * ease;
+            y = p.ry + (y - p.ry) * ease;
+            sz = p.rsz + (sz - p.rsz) * ease;
+          }
           ctx.globalAlpha = Math.min(1, Math.max(0.25, (z + 0.55)) * (0.65 + 0.35 * Math.sin(time * 0.04 + p.phase)) * reveal);
           ctx.drawImage(p.sprite, x - sz * 0.5, y - sz * 0.5, sz, sz);
         }
@@ -445,12 +608,18 @@
         if (starProgress > 0.01) {
           const done = starProgress >= 1;
           const breath = Math.sin(time * 0.045);
-          const size = done
+          let size = done
             ? starProgress * (70 + breath * 8)
             : (64 + Math.sin(time * 0.05) * 6) * starProgress;
+          let sxp = cx, syp = topY;
+          if (morphing) {
+            sxp = starFx.rx + (cx - starFx.rx) * ease;
+            syp = starFx.ry + (topY - starFx.ry) * ease;
+            size = starFx.rsz + (size - starFx.rsz) * ease;
+          }
           ctx.globalCompositeOperation = "lighter";
           ctx.globalAlpha = starProgress * (done ? 0.82 + 0.18 * (0.5 + 0.5 * breath) : 1);
-          ctx.drawImage(starSprite, cx - size * 0.5, topY - size * 0.5, size, size);
+          ctx.drawImage(starSprite, sxp - size * 0.5, syp - size * 0.5, size, size);
           ctx.globalCompositeOperation = "source-over";
         }
       }
