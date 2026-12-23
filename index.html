@@ -19,20 +19,35 @@
     .message-box {
       position: fixed;
       bottom: 6vh;
-      width: 100%;
+      left: 50%;
+      width: min(92vw, 440px);
       text-align: center;
       pointer-events: none;
       z-index: 10;
       padding: 0 20px;
+      background: transparent;
+      border: 1px solid transparent;
+      box-shadow: none;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
       opacity: 0;
-      transform: translateY(10px);
-      transition: opacity 0.45s ease, transform 0.45s ease, bottom 1.2s ease;
+      transform: translate(-50%, 10px);
+      transition: opacity 0.45s ease, transform 0.45s ease, bottom 1.2s ease, background 0.45s ease, border-color 0.45s ease, padding 0.45s ease;
     }
-    .message-box.exploded { bottom: 42vh; }
+    .message-box.exploded {
+      bottom: 40vh;
+      padding: 18px 24px;
+      border-radius: 18px;
+      background: rgba(8, 16, 34, 0.68);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(253, 230, 138, 0.42);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55), 0 0 24px rgba(253, 230, 138, 0.12);
+    }
     .message-box.show {
       opacity: 1;
-      transform: translateY(0);
-      transition: opacity 1.4s ease, transform 1.4s ease, bottom 1.2s ease;
+      transform: translate(-50%, 0);
+      transition: opacity 1.4s ease, transform 1.4s ease, bottom 1.2s ease, background 0.45s ease, border-color 0.45s ease, padding 0.45s ease;
     }
     .title {
       font-size: clamp(1rem, 3.5vw, 1.35rem);
@@ -42,10 +57,20 @@
       color: #fef3c7;
       margin-bottom: 6px;
     }
+    .message-box.exploded .title {
+      font-weight: 400;
+      letter-spacing: 0.22em;
+      text-shadow: 0 0 12px rgba(253, 230, 138, 0.35);
+    }
     .sub {
       font-size: clamp(0.75rem, 2.5vw, 0.88rem);
       font-weight: 300;
+      line-height: 1.5;
       color: rgba(203, 213, 225, 0.72);
+    }
+    .message-box.exploded .sub {
+      font-size: clamp(0.82rem, 2.6vw, 0.94rem);
+      color: rgba(226, 232, 240, 0.92);
     }
   </style>
 </head>
@@ -67,13 +92,18 @@
     const BUILD_DURATION = 280;
     let starProgress = 0, rotAngle = 0;
     let exploded = false;
-    // 3 pha: "gift" (hộp quà) -> "tree" (dựng cây) -> "exploded" (hạt bung ra)
     let stage = "gift";
     let giftOpen = false, lidProgress = 0;
     let musicStarted = false;
     let treeStartAt = 0, explodedAt = 0, builtNotified = false;
     let messageTimer = null;
-    // Chuyển mượt hạt từ trạng thái vỡ về lại dáng cây
+    const wishes = [
+      { title: "Just so you know", sub: "Năm nay chưa kịp làm gì lớn lao, chỉ mong cậu cười nhiều hơn hôm qua." },
+      { title: "Chúc cậu", sub: "Giáng sinh thật ấm áp, thi cuối kì đuợc kết quả như kì vọng, đạt đuợc học bổng." },
+      { title: "Thêm một điều nữa", sub: "Đôi lúc tớ nhắn tin hơi khô khan, chưa đủ tinh tế để quan tâm cậu nhiều hơn. Có gì thiếu sót cậu bỏ qua nha!" },
+      { title: "Merry Christmas", sub: "Năm nay có thêm cậu để nói chuyện đúng là vui hơn hẳn. Noel vui vẻ nèe!" }
+    ];
+    let wishIndex = 0;
     let morph = 1, morphStart = 0;
     const pointer = { x: 0, y: 0, active: false };
     const starFx = { x: 0, y: 0, vx: 0, vy: 0, dvx: 0, dvy: 0 };
@@ -91,7 +121,6 @@
     window.addEventListener("resize", resize);
     resize();
 
-    // Tạo sẵn 4 sprite chấm sáng để drawImage (nhanh hơn arc glow)
     const palette = ["#22d3ee", "#34d399", "#fde68a", "#e0f2fe"];
     const sprites = palette.map((hex) => {
       const c = document.createElement("canvas");
@@ -99,14 +128,13 @@
       const g = c.getContext("2d");
       const grad = g.createRadialGradient(16, 16, 1, 16, 16, 16);
       grad.addColorStop(0, "#ffffff");
-      grad.addColorStop(0.35, hex);
+      grad.addColorStop(0.28, hex);
       grad.addColorStop(1, "rgba(0,0,0,0)");
       g.fillStyle = grad;
       g.fillRect(0, 0, 32, 32);
       return c;
     });
 
-    // Sprite ngôi sao 4 cánh vẽ 1 lần để giữ 60 FPS
     const starSprite = (() => {
       const c = document.createElement("canvas");
       c.width = c.height = 96;
@@ -132,25 +160,56 @@
       return c;
     })();
 
-    // Ảnh hộp quà cho pha mở đầu, chỉ load một lần
     const giftImg = new Image();
     giftImg.src = "gift.png";
 
-    const TREE_COUNT = 360;
-    const treeParticles = Array.from({ length: TREE_COUNT }, (_, i) => {
-      const p = i / TREE_COUNT;
+    const INNER_COUNT = 920;
+    const SPIRAL_COUNT = 300;
+    const TREE_COUNT = INNER_COUNT + SPIRAL_COUNT;
+    const SPIRAL_TURNS = 7;
+    const SPIRAL_MAX_R = 0.42;
+    const TEAL_RGB = [16, 185, 129];
+    const GOLD_RGB = [252, 211, 77];
+    const CORE_TEAL_RGB = [167, 243, 208];
+    const CORE_GOLD_RGB = [255, 236, 179];
+
+    // Lớp trong: thiên về xanh ngọc / xanh băng / trắng li ti để làm nền nổi vòng xoắn
+    const TREE_TIERS = 4;
+    const innerParticles = Array.from({ length: INNER_COUNT }, (_, i) => {
+      const p = i / (INNER_COUNT - 1);
       const r = Math.random();
-      // Chấm vàng (sprites[2]) chiếm khoảng 32% để ấm hơn trên nền xanh
-      const spriteIndex = r > 0.68 ? 2 : r > 0.56 ? 3 : r > 0.28 ? 0 : 1;
+      const spriteIndex = r > 0.88 ? 2 : r > 0.68 ? 3 : r > 0.34 ? 1 : 0;
+      const tierFrac = (p * TREE_TIERS) % 1;
+      const tierRipple = 0.84 + 0.16 * (1 - tierFrac);
+      const radial = 0.15 + 0.85 * Math.pow(Math.random(), 1.25);
       return {
-        baseAngle: p * Math.PI * 2 * 7 + (Math.random() - 0.5) * 0.35,
+        baseAngle: Math.random() * Math.PI * 2,
         yNorm: p,
-        radiusNorm: Math.pow(p, 0.92) * 0.42 * (0.88 + Math.random() * 0.24),
-        size: (10 + Math.random() * 12) * (spriteIndex === 2 ? 1.15 : 1),
+        radiusNorm: Math.pow(p, 1.12) * (SPIRAL_MAX_R * 0.94) * tierRipple * radial,
+        size: (3.6 + Math.random() * 4.8) * (spriteIndex === 3 || spriteIndex === 2 ? 1.18 : 1),
         phase: Math.random() * Math.PI * 2,
+        sparkle: spriteIndex === 3 || spriteIndex === 2 || Math.random() < 0.35,
         sprite: sprites[spriteIndex]
       };
     });
+
+    // Lớp ngoài: dải xoắn ốc thiên về vàng ấm / trắng sáng để tách khối 3D
+    const spiralParticles = Array.from({ length: SPIRAL_COUNT }, (_, i) => {
+      const p = i / (SPIRAL_COUNT - 1);
+      const r = Math.random();
+      const spriteIndex = r > 0.28 ? 2 : r > 0.08 ? 3 : 0;
+      return {
+        baseAngle: p * Math.PI * 2 * SPIRAL_TURNS + (Math.random() - 0.5) * 0.25,
+        yNorm: p,
+        radiusNorm: Math.pow(p, 0.92) * 0.44 * (0.94 + Math.random() * 0.12),
+        size: (9 + Math.random() * 10) * (spriteIndex === 2 ? 1.15 : 1),
+        phase: Math.random() * Math.PI * 2,
+        sparkle: spriteIndex === 2 || spriteIndex === 3,
+        sprite: sprites[spriteIndex]
+      };
+    });
+
+    const treeParticles = [...innerParticles, ...spiralParticles];
 
     const SNOW_COUNT = 34;
     const snow = Array.from({ length: SNOW_COUNT }, () => ({
@@ -163,7 +222,6 @@
       a: 0.2 + Math.random() * 0.35
     }));
 
-    // Vài hạt nhỏ lấp lánh chậm ở nền
     const TWINKLE_COUNT = 14;
     const twinkles = Array.from({ length: TWINKLE_COUNT }, () => ({
       x: Math.random(),
@@ -180,8 +238,6 @@
       return { bw, bh, cx: width * 0.5, cy: height * 0.42 };
     }
 
-    // Phát nhạc: chỉ dựa vào bgm.paused (không dùng cờ), nên nếu trình duyệt
-    // chặn lần đầu thì các lần chạm sau vẫn thử lại được.
     function startMusicOnce() {
       const bgm = document.getElementById("bgm");
       if (!bgm || !bgm.paused) return;
@@ -199,13 +255,10 @@
       }
     }
 
-    // Trên điện thoại (cảm ứng), pointerdown KHÔNG được tính là "cử chỉ người dùng"
-    // để mở khoá âm thanh; chỉ pointerup / touchend / click mới được tính.
     ["pointerup", "touchend", "click", "keydown"].forEach((evt) => {
       window.addEventListener(evt, startMusicOnce, { passive: true });
     });
 
-    // Tắt nhạc khi chuyển tab / khoá màn hình, quay lại thì phát tiếp
     document.addEventListener("visibilitychange", () => {
       const bgm = document.getElementById("bgm");
       if (!bgm || !musicStarted) return;
@@ -225,12 +278,24 @@
       return { treeH, treeW: treeH * 0.85, cx: width * 0.5, topY: height * 0.14 };
     }
 
-    // Vỡ cây: tái sử dụng đúng mảng treeParticles, không tạo thêm hạt mới
+    function showWish(index) {
+      const currentWish = wishes[index];
+      if (messageTimer) clearTimeout(messageTimer);
+      messageBox.classList.remove("show");
+      messageBox.classList.add("exploded");
+      messageTimer = setTimeout(() => {
+        messageTitle.textContent = currentWish.title;
+        messageSub.textContent = currentWish.sub;
+        messageBox.classList.add("show");
+      }, 300);
+    }
+
     function explode(tapX, tapY) {
       if (exploded) return;
       exploded = true;
       stage = "exploded";
       explodedAt = performance.now();
+      wishIndex = 0;
       morph = 1;
       const g = getTreeGeom();
       starProgress = 1;
@@ -254,13 +319,11 @@
         const sp = 2 + Math.random() * 7;
         p.evx = Math.cos(a) * sp + (Math.random() - 0.5) * 1.5;
         p.evy = Math.sin(a) * sp - 1.2 - Math.random() * 2.2;
-        // Trôi chậm và dập dềnh sau khi bung ra
         p.edvx = (Math.random() - 0.5) * 0.28;
         p.edvy = (Math.random() - 0.5) * 0.28;
         p.eBob = 5 + Math.random() * 9;
       }
 
-      // Ngôi sao cũng văng ra
       const dxs = g.cx - tapX, dys = g.topY - tapY;
       const sd = Math.sqrt(dxs * dxs + dys * dys);
       const sa = sd < 4
@@ -274,22 +337,27 @@
       starFx.dvx = (Math.random() - 0.5) * 0.3;
       starFx.dvy = (Math.random() - 0.5) * 0.3;
 
-      // Tạm ẩn lời chúc đầu, đổi sang lời chúc thứ hai rồi hiện lại mượt
-      if (messageTimer) clearTimeout(messageTimer);
-      messageBox.classList.remove("show");
-      messageTitle.textContent = "Just so you know";
-      messageSub.textContent = "Năm nay chưa kịp làm gì lớn lao, chỉ mong cậu cười nhiều hơn hôm qua.";
-      messageBox.classList.add("exploded");
-      messageTimer = setTimeout(() => { messageBox.classList.add("show"); }, 450);
+      showWish(wishIndex);
     }
 
-    // Quay lại cây thông đang xoay, giữ nguyên nhạc
+    function nextWishOrReset() {
+      if (stage !== "exploded") return;
+      explodedAt = performance.now();
+      wishIndex++;
+      if (wishIndex < wishes.length) {
+        showWish(wishIndex);
+        return;
+      }
+      resetToTree();
+    }
+
     function resetToTree() {
       if (stage !== "exploded") return;
       stage = "tree";
       exploded = false;
       starProgress = 1;
       builtNotified = true;
+      wishIndex = 0;
       treeStartAt = performance.now();
 
       for (let i = 0; i < TREE_COUNT; i++) {
@@ -306,13 +374,14 @@
 
       if (messageTimer) clearTimeout(messageTimer);
       messageBox.classList.remove("show");
-      messageTitle.textContent = "Merry Christmas";
-      messageSub.textContent = "Chạm vào cây thông để mở lời nhắn.";
       messageBox.classList.remove("exploded");
-      messageTimer = setTimeout(() => { messageBox.classList.add("show"); }, 450);
+      messageTimer = setTimeout(() => {
+        messageTitle.textContent = "Merry Christmas";
+        messageSub.textContent = "Chạm vào cây thông để mở lời nhắn.";
+        messageBox.classList.add("show");
+      }, 450);
     }
 
-    // Vệt bụi sáng theo con trỏ, giới hạn số hạt để không lag
     const trail = [];
     const MAX_TRAIL = 36;
     let lastTrailX = -1e9, lastTrailY = -1e9;
@@ -353,21 +422,18 @@
       lastTrailY = e.clientY;
       spawnTrail(e.clientX, e.clientY, 7);
       if (stage === "gift") {
-        // Chạm trúng hay trượt nhẹ khỏi hộp quà đều mở hộp và phát nhạc
         startMusicOnce();
         if (!giftOpen) giftOpen = true;
         return;
       }
       if (stage === "tree") {
-        // Chống chạm nhầm ngay 250ms đầu sau khi mở hộp
         if (performance.now() - treeStartAt < 250) return;
         explode(e.clientX, e.clientY);
         return;
       }
       if (stage === "exploded") {
-        // Chống chạm nhầm ngay sau khi vừa vỡ
         if (performance.now() - explodedAt < 250) return;
-        resetToTree();
+        nextWishOrReset();
       }
     }, { passive: true });
     window.addEventListener("pointerup", () => { pointer.active = false; });
@@ -382,7 +448,6 @@
       const scale = breathScale * (1 + open * 0.18);
       const alpha = 1 - open * 0.85;
 
-      // Vài tia sáng bung ra từ tâm hộp khi mở nắp (tái sử dụng sprites[2])
       if (open > 0.01) {
         const RAY_COUNT = 7;
         ctx.save();
@@ -393,13 +458,7 @@
           const dist = bw * (0.22 + open * 1.15);
           const sz = bw * (0.32 + open * 0.24);
           ctx.globalAlpha = 0.75 * open * (1 - open * 0.45);
-          ctx.drawImage(
-            sprites[2],
-            Math.cos(a) * dist - sz * 0.5,
-            Math.sin(a) * dist - sz * 0.5,
-            sz,
-            sz
-          );
+          ctx.drawImage(sprites[2], Math.cos(a) * dist - sz * 0.5, Math.sin(a) * dist - sz * 0.5, sz, sz);
         }
         ctx.restore();
         ctx.globalCompositeOperation = "source-over";
@@ -415,11 +474,35 @@
       }
     }
 
+    function drawSpiralBand(treeH, treeW, cx, topY, frontierY, frontOnly, ease) {
+      const turns = Math.PI * 2 * SPIRAL_TURNS;
+      for (let i = 0; i < SPIRAL_COUNT; i++) {
+        const s = spiralParticles[i];
+        const dEdge = s.yNorm - frontierY;
+        if (dEdge < -0.04) continue;
+
+        const angle = s.yNorm * turns + rotAngle;
+        const sinA = Math.sin(angle);
+        const isFront = sinA >= 0;
+        if (isFront !== frontOnly) continue;
+
+        const reveal = Math.min(1, (dEdge + 0.04) / 0.12);
+        const z = sinA * s.radiusNorm;
+        const scale = 1 / (1 - z * 0.6);
+        const x = cx + Math.cos(angle) * s.radiusNorm * treeW * scale;
+        const y = topY + s.yNorm * treeH + z * 24;
+        const sz = s.size * scale * (isFront ? 0.92 : 0.72);
+        const pulse = 0.72 + 0.28 * Math.sin(time * 0.065 + s.phase);
+        const depthA = isFront ? 0.98 : 0.34;
+        ctx.globalAlpha = Math.min(1, depthA * pulse * reveal * ease);
+        ctx.drawImage(s.sprite, x - sz * 0.5, y - sz * 0.5, sz, sz);
+      }
+    }
+
     function animate() {
       time++;
       rotAngle += 0.01;
 
-      // Hộp quà mở nắp xong thì chuyển sang pha dựng cây
       if (stage === "gift" && giftOpen) {
         lidProgress = Math.min(1, lidProgress + 0.07);
         if (lidProgress >= 1) {
@@ -448,7 +531,6 @@
       ctx.fillStyle = "#040812";
       ctx.fillRect(0, 0, width, height);
 
-      // Tuyết có gió ngang nhẹ
       ctx.fillStyle = "#cbd5e1";
       for (let i = 0; i < SNOW_COUNT; i++) {
         const s = snow[i];
@@ -462,7 +544,6 @@
       }
       ctx.globalAlpha = 1;
 
-      // Hạt lấp lánh chậm ở nền
       ctx.globalCompositeOperation = "lighter";
       for (let i = 0; i < TWINKLE_COUNT; i++) {
         const t = twinkles[i];
@@ -472,7 +553,6 @@
       ctx.globalCompositeOperation = "source-over";
       ctx.globalAlpha = 1;
 
-      // Vệt bụi sáng theo con trỏ, mờ dần
       ctx.globalCompositeOperation = "lighter";
       for (let i = trail.length - 1; i >= 0; i--) {
         const p = trail[i];
@@ -502,7 +582,6 @@
       const topY = height * 0.14;
 
       if (stage === "exploded") {
-        // Hạt vỡ: tỏa ra, có lực cản, rồi trôi lơ lửng dập dềnh khắp màn hình
         ctx.globalCompositeOperation = "lighter";
         for (let i = 0; i < TREE_COUNT; i++) {
           const p = treeParticles[i];
@@ -514,30 +593,11 @@
           const bobY = Math.cos(time * 0.018 + p.phase * 1.3) * p.eBob * 0.85;
           const pad = 14 + p.eBob;
 
-          // Nảy nhẹ ở mép màn hình để hạt không bay mất
-          if (x + bobX < pad) {
-            x += pad - (x + bobX);
-            p.evx = Math.abs(p.evx);
-            p.edvx = Math.abs(p.edvx);
-          } else if (x + bobX > width - pad) {
-            x -= (x + bobX) - (width - pad);
-            p.evx = -Math.abs(p.evx);
-            p.edvx = -Math.abs(p.edvx);
-          }
-          if (y + bobY < pad) {
-            y += pad - (y + bobY);
-            p.evy = Math.abs(p.evy);
-            p.edvy = Math.abs(p.edvy);
-          } else if (y + bobY > height - pad) {
-            y -= (y + bobY) - (height - pad);
-            p.evy = -Math.abs(p.evy);
-            p.edvy = -Math.abs(p.edvy);
-          }
-          p.ex = x;
-          p.ey = y;
-          p.sx = x + bobX;
-          p.sy = y + bobY;
-          p.sz = p.escale;
+          if (x + bobX < pad) { x += pad - (x + bobX); p.evx = Math.abs(p.evx); p.edvx = Math.abs(p.edvx); }
+          else if (x + bobX > width - pad) { x -= (x + bobX) - (width - pad); p.evx = -Math.abs(p.evx); p.edvx = -Math.abs(p.edvx); }
+          if (y + bobY < pad) { y += pad - (y + bobY); p.evy = Math.abs(p.evy); p.edvy = Math.abs(p.edvy); }
+          else if (y + bobY > height - pad) { y -= (y + bobY) - (height - pad); p.evy = -Math.abs(p.evy); p.edvy = -Math.abs(p.edvy); }
+          p.ex = x; p.ey = y; p.sx = x + bobX; p.sy = y + bobY; p.sz = p.escale;
 
           const sz = p.size * p.escale * 0.7;
           ctx.globalAlpha = 0.7 + 0.3 * Math.sin(time * 0.05 + p.phase);
@@ -546,7 +606,6 @@
         ctx.globalCompositeOperation = "source-over";
         ctx.globalAlpha = 1;
 
-        // Ngôi sao bung ra rồi lơ lửng thở dịu
         starFx.vx *= EXPLODE_DRAG;
         starFx.vy = starFx.vy * EXPLODE_DRAG + EXPLODE_GRAVITY;
         let sx = starFx.x + starFx.vx + starFx.dvx;
@@ -554,39 +613,21 @@
         const sBobX = Math.sin(time * 0.02) * 8;
         const sBobY = Math.cos(time * 0.017) * 6.5;
         const sPad = 40;
-        if (sx + sBobX < sPad) {
-          sx += sPad - (sx + sBobX);
-          starFx.vx = Math.abs(starFx.vx);
-          starFx.dvx = Math.abs(starFx.dvx);
-        } else if (sx + sBobX > width - sPad) {
-          sx -= (sx + sBobX) - (width - sPad);
-          starFx.vx = -Math.abs(starFx.vx);
-          starFx.dvx = -Math.abs(starFx.dvx);
-        }
-        if (sy + sBobY < sPad) {
-          sy += sPad - (sy + sBobY);
-          starFx.vy = Math.abs(starFx.vy);
-          starFx.dvy = Math.abs(starFx.dvy);
-        } else if (sy + sBobY > height - sPad) {
-          sy -= (sy + sBobY) - (height - sPad);
-          starFx.vy = -Math.abs(starFx.vy);
-          starFx.dvy = -Math.abs(starFx.dvy);
-        }
-        starFx.x = sx;
-        starFx.y = sy;
+        if (sx + sBobX < sPad) { sx += sPad - (sx + sBobX); starFx.vx = Math.abs(starFx.vx); starFx.dvx = Math.abs(starFx.dvx); }
+        else if (sx + sBobX > width - sPad) { sx -= (sx + sBobX) - (width - sPad); starFx.vx = -Math.abs(starFx.vx); starFx.dvx = -Math.abs(starFx.dvx); }
+        if (sy + sBobY < sPad) { sy += sPad - (sy + sBobY); starFx.vy = Math.abs(starFx.vy); starFx.dvy = Math.abs(starFx.dvy); }
+        else if (sy + sBobY > height - sPad) { sy -= (sy + sBobY) - (height - sPad); starFx.vy = -Math.abs(starFx.vy); starFx.dvy = -Math.abs(starFx.dvy); }
+        starFx.x = sx; starFx.y = sy;
 
         const breath = Math.sin(time * 0.045);
         const sz = 70 + breath * 9;
-        starFx.sx = sx + sBobX;
-        starFx.sy = sy + sBobY;
-        starFx.sz = sz;
+        starFx.sx = sx + sBobX; starFx.sy = sy + sBobY; starFx.sz = sz;
         ctx.globalCompositeOperation = "lighter";
         ctx.globalAlpha = 0.85 + 0.15 * (0.5 + 0.5 * breath);
         ctx.drawImage(starSprite, starFx.sx - sz * 0.5, starFx.sy - sz * 0.5, sz, sz);
         ctx.globalCompositeOperation = "source-over";
         ctx.globalAlpha = 1;
       } else {
-        // Tiến độ chuyển mượt từ trạng thái vỡ về dáng cây
         let morphing = morph < 1;
         let ease = 1;
         if (morphing) {
@@ -596,7 +637,9 @@
         }
 
         ctx.globalCompositeOperation = "lighter";
-        for (let i = 0; i < TREE_COUNT; i++) {
+        drawSpiralBand(treeH, treeW, cx, topY, frontierY, false, morphing ? ease : 1);
+
+        for (let i = 0; i < INNER_COUNT; i++) {
           const p = treeParticles[i];
           const dEdge = p.yNorm - frontierY;
           if (dEdge < -0.04) continue;
@@ -618,18 +661,23 @@
             }
           }
 
-          let sz = p.size * scale * 0.7;
+          let sz = p.size * scale * 0.72;
           if (morphing) {
             x = p.rx + (x - p.rx) * ease;
             y = p.ry + (y - p.ry) * ease;
             sz = p.rsz + (sz - p.rsz) * ease;
           }
-          ctx.globalAlpha = Math.min(1, Math.max(0.25, (z + 0.55)) * (0.65 + 0.35 * Math.sin(time * 0.04 + p.phase)) * reveal);
+          let alpha = Math.min(0.85, Math.max(0.24, (z + 0.56)) * (0.62 + 0.35 * Math.sin(time * 0.045 + p.phase)) * reveal);
+          if (p.sparkle) {
+            alpha *= 0.45 + 0.9 * Math.pow(0.5 + 0.5 * Math.sin(time * 0.24 + p.phase * 3), 5);
+          }
+          ctx.globalAlpha = Math.min(0.9, alpha);
           ctx.drawImage(p.sprite, x - sz * 0.5, y - sz * 0.5, sz, sz);
         }
+
+        drawSpiralBand(treeH, treeW, cx, topY, frontierY, true, morphing ? ease : 1);
         ctx.globalCompositeOperation = "source-over";
 
-        // Ngôi sao: nhịp sáng dịu kiểu thở khi đã hoàn tất
         if (starProgress > 0.01) {
           const done = starProgress >= 1;
           const breath = Math.sin(time * 0.045);
@@ -649,7 +697,6 @@
         }
       }
       ctx.globalAlpha = 1;
-
       requestAnimationFrame(animate);
     }
     animate();
